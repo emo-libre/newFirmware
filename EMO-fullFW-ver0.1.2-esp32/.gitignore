@@ -1,0 +1,29 @@
+# ESP-IDF build output
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+compile_commands.json
+
+# Editors / OS
+.vscode/
+.clangd/
+.ccls-cache/
+.DS_Store
+Thumbs.db
+*~
+*.swp
+*.bak
+*.tmp
+*.log
+
+# Python helpers run from the tree
+__pycache__/
+*.pyc
+
+# living.ai proprietary assets: stock .mot motion files and the
+# profile.json-derived motion -> media map. Copy them from your own robot.
+spiffs_image/
+
+# Local secrets (EMO_PROFILE_KEY), see .env.example
+.env
