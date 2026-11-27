@@ -1,24 +1,37 @@
 # EMO Hardware — ESP32 GPIO Map
 
-All pins confirmed via Ghidra RE of the original firmware (`alexa.bin.c` + `ghidraExtracted-elfPartition1.c`),
-cross-verified with UART scan on physical hardware (2026-03-22).
+Pins found by Ghidra RE of the original firmware (`alexa.bin.c` + `ghidraExtracted-elfPartition1.c`),
+cross-checked on hardware (UART scan 2026-03-22, I2C scan 2026-04-03), and matching what
+`EMO-fullFW-ver0.1.2-esp32` drives today. Every pin below is a menuconfig option
+(`EMO-Bridge configuration`); the values here are the defaults.
+
+Module: **ESP32 WROVER-class** (PSRAM fitted; the firmware needs it).
 
 ---
 
 ## Quick Reference Table
 
-| GPIO | Direction | Function | Protocol | Notes |
-|------|-----------|----------|----------|-------|
-| **4**  | IN  | K210 TX → ESP32 RX | UART1 1 Mbaud | Confirmed by scan |
-| **5**  | OUT | Left Foot servo    | RMT custom | Smart servo signal |
-| **12** | OUT | ESP32 TX → K210 RX | UART1 1 Mbaud | — |
-| **21** | OUT | Left Legs servo    | RMT custom | Smart servo signal |
-| **22** | OUT | K210 RESETN        | GPIO | Active-LOW, pulse to reset |
-| **23** | OUT | Battery / Power circuit enable | GPIO | HIGH = system powered on |
-| **25** | OUT | Right Legs servo   | RMT custom | Smart servo signal |
-| **26** | OUT | Right Foot servo   | RMT custom | Smart servo signal |
-| **0**  | I/O | IMU SDA            | I2C | Confirmed by ESP32 brute-force scan 2026-04-03 |
-| **19** | I/O | IMU SCL            | I2C | Confirmed by ESP32 brute-force scan 2026-04-03 |
+| GPIO | Direction | Function | Bus | Used by firmware |
+|------|-----------|----------|-----|------------------|
+| **12** | OUT | ESP32 TX → K210 RX | UART1, 1 Mbaud 8N1 | ✅ `k210_uart.c` |
+| **4**  | IN  | K210 TX → ESP32 RX | UART1, 1 Mbaud 8N1 | ✅ `k210_uart.c` |
+| **14** | OUT | K210 SPI SCLK | SPI2 (HSPI), 8 MHz, mode 1 | ✅ `k210_spi.c` |
+| **15** | OUT | K210 SPI MOSI (ESP32 → K210) | SPI2 | ✅ `k210_spi.c` |
+| **2**  | IN  | K210 SPI MISO (K210 → ESP32) | SPI2 | ✅ `k210_spi.c` |
+| **13** | OUT | K210 SPI CS (driven by hand, not by the SPI peripheral) | GPIO | ✅ `k210_spi.c` |
+| **22** | OUT | K210 RESETN | GPIO, active LOW | ✅ `k210_link.c` |
+| **23** | OUT | Power enable (battery / power circuit) | GPIO, HIGH = on | ✅ `k210_link.c` |
+| **21** | OUT | Left legs servo  | 50 Hz PWM (LEDC ch 0) | ✅ `servo.c` |
+| **25** | OUT | Right legs servo | 50 Hz PWM (LEDC ch 1) | ✅ `servo.c` |
+| **5**  | OUT | Left foot servo  | 50 Hz PWM (LEDC ch 2) | ✅ `servo.c` |
+| **26** | OUT | Right foot servo | 50 Hz PWM (LEDC ch 3) | ✅ `servo.c` |
+| **39** | IN  | Battery voltage | ADC1_CH3 | ✅ `battery.c` |
+| **36** | IN  | Battery sense (selects the calibration offset) | GPIO input | ✅ `battery.c` |
+| **0**  | I/O | IMU SDA | I2C | ❌ not used yet |
+| **19** | I/O | IMU SCL | I2C | ❌ not used yet |
+
+Not available: GPIO 6–11 (SPI flash) and GPIO 16/17 (PSRAM on WROVER modules).
+`k210_link.c` refuses to start if a K210 pin is set to one of the PSRAM pins.
 
 ---
 
@@ -26,133 +39,144 @@ cross-verified with UART scan on physical hardware (2026-03-22).
 
 ```
                         ┌─────────────────────────────────────┐
-                        │            ESP32 (WROOM-32)         │
+                        │         ESP32 (WROVER, PSRAM)        │
                         │                                     │
-   ┌──────────────┐     │  GPIO21 ──────────────────────────► │ Left Legs servo (LL)
-   │              │     │  GPIO5  ──────────────────────────► │ Left Foot servo (LF)
-   │   SERVOS     │ ◄───│  GPIO25 ──────────────────────────► │ Right Legs servo (RL)
-   │  (RMT bus)   │     │  GPIO26 ──────────────────────────► │ Right Foot servo (RF)
-   │              │     │                                     │
-   └──────────────┘     │         RMT protocol (custom)       │
-                        │         Smart servo, 3-wire         │
-                        │         VCC / GND / Signal          │
-                        │                                     │
-   ┌──────────────┐     │  GPIO4  ◄─────────────────────────  │ ← K210 TX (data in)
-   │              │     │  GPIO12 ──────────────────────────► │ → K210 RX (data out)
-   │    K210      │     │                                     │
-   │  (AI face    │     │         UART1, 1 Mbaud, 8N1         │
-   │   camera)    │     │         No flow control             │
-   │              │     │                                     │
-   │   RESETN ◄───┼─────│  GPIO22 ──────────────────────────► │ K210 reset
-   │              │     │         Active-LOW pulse            │
+   ┌──────────────┐     │  GPIO21 ──────────────────────────► │ Left legs servo
+   │   SERVOS     │ ◄───│  GPIO25 ──────────────────────────► │ Right legs servo
+   │ 50 Hz PWM    │     │  GPIO5  ──────────────────────────► │ Left foot servo
+   │ VCC/GND/Sig  │     │  GPIO26 ──────────────────────────► │ Right foot servo
    └──────────────┘     │                                     │
-                        │  GPIO23 ──────────────────────────► │─────────────────────┐
-                        │         HIGH = on                   │                     │
-                        │                                     │            ┌────────┴───────┐
-                        │  GPIO0  ◄────────────────────────── │            │    Battery /   │
-                        │  GPIO19 ◄────────────────────────── │            │  Power circuit │
-                        │         I2C (SDA/SCL)               │            │  (PWR_EN pin)  │
-                        └─────────────────────────────────────┘            └────────────────┘
-                                          │
-                                 ┌────────┴────────┐
-                                 │   IMU (0x28)    │
-                                 │  BNO055 /       │
-                                 │  QMA6100P       │
-                                 └─────────────────┘
+                        │                                     │
+   ┌──────────────┐     │  GPIO12 ──── UART1 TX ────────────► │
+   │              │     │  GPIO4  ◄─── UART1 RX ───────────── │
+   │    K210      │     │  GPIO14 ──── SPI SCLK ────────────► │
+   │ (screen,     │     │  GPIO15 ──── SPI MOSI ────────────► │
+   │  camera,     │     │  GPIO2  ◄─── SPI MISO ───────────── │
+   │  mic, audio, │     │  GPIO13 ──── SPI CS (manual) ─────► │
+   │  SD card)    │     │                                     │
+   │   RESETN ◄───┼─────│  GPIO22 ──── active-LOW pulse ────► │
+   └──────────────┘     │                                     │
+                        │  GPIO23 ──── HIGH = on ───────────► │──► Battery / power circuit
+                        │  GPIO39 ◄─── ADC1_CH3 ───────────── │◄── Battery voltage divider
+                        │  GPIO36 ◄─── sense input ────────── │◄── Battery sense
+                        │                                     │
+                        │  GPIO0  ◄──► I2C SDA  (unused)      │──┐
+                        │  GPIO19 ◄──► I2C SCL  (unused)      │  │
+                        └─────────────────────────────────────┘  │
+                                                         ┌───────┴────────┐
+                                                         │  IMU (0x28)    │
+                                                         │  BNO055 /      │
+                                                         │  QMA6100P ?    │
+                                                         └────────────────┘
 ```
 
 ---
 
-## Servo Details
+## K210 Link
 
-Protocol: ESP32 **RMT** peripheral → custom half-duplex pulse-width encoding
-Each servo contains a **PUYA PY32F002A** MCU (ARM Cortex-M0+) inside.
-Connection: 3-wire — VCC / GND / Signal (single wire, half-duplex).
+### UART (commands)
 
-### RMT Pulse Timing
+| Parameter | Value |
+|-----------|-------|
+| Port      | UART1 |
+| TX (ESP32 → K210) | GPIO 12 |
+| RX (K210 → ESP32) | GPIO 4 |
+| Baud rate | **1,000,000**, 8N1, no flow control |
+| Driver buffers | RX 16 KB, TX 1 KB |
 
-| Symbol       | HIGH    | LOW    |
-|--------------|---------|--------|
-| Start pulse  | 256 µs  | 100 µs |
-| Bit = 1      | 144 µs  | 100 µs |
-| Bit = 0      |  72 µs  | 100 µs |
+Command set: [UART_commands.md](UART_commands.md).
 
-- Clock: `clk_div=80` → 1 µs/tick at 80 MHz APB
-- Byte order: **LSB first**
-- Packet: 6 bytes → 49 RMT items (1 header + 48 bits)
+### SPI (bulk data: mic audio, speaker audio, file chunks)
 
+| Parameter | Value |
+|-----------|-------|
+| Host      | SPI2 / HSPI |
+| Clock     | 8 MHz, mode 1 |
+| SCLK / MOSI / MISO | GPIO 14 / 15 / 2 |
+| CS        | GPIO 13, driven by hand: one CS-low phase for the 6-byte header, one for the data |
 
-### Angle Encoding
+The microphone and speaker are on the K210 side; the ESP32 has no I2S audio of its own.
+Audio and SD-card files travel over this SPI link.
 
-```
-raw = (degree × 4 + 1380) / 3
-```
-
-| Degrees | Raw value |
-|---------|-----------|
-| 0°      | 460       |
-| 90°     | 580 (neutral) |
-| 180°    | 700       |
-
----
-
-## K210 Details
-
-### UART Protocol (confirmed from RE + scan)
-
-| Parameter   | Value        |
-|-------------|--------------|
-| Port        | UART1        |
-| TX (ESP→K210) | GPIO 12    |
-| RX (K210→ESP) | GPIO 4     |
-| Baud rate   | **1,000,000** |
-| Frame       | 8N1          |
-| Flow ctrl   | None         |
-| RX buffer   | 1024 bytes   |
-
-
-### Hardware Control Pins
+### Control pins
 
 | Pin    | GPIO | Active | Function |
 |--------|------|--------|----------|
-| RESETN | 22   | LOW    | Pulse LOW to reset K210. Normal boot = 1 ms pulse. Hard reset = 100 ms pulse. |
-| PWR_EN | 23   | HIGH   | Connected to **battery / power management circuit** (not directly to K210). Drive HIGH to enable system power. Drive LOW to shut down. Exact IC unknown.
+| RESETN | 22   | LOW    | Pulse LOW to reset the K210. The firmware uses a 1 ms pulse. |
+| PWR_EN | 23   | HIGH   | Battery / power circuit (not the K210 directly). Set HIGH at start-up so the robot stays on after the button is released; driven LOW by `POST /api/power {"action":"off"}` to switch the robot off. |
 
-### Optimal Boot Sequence (from RE of original firmware)
+### Boot sequence (as the firmware runs it, from the stock firmware)
 
 ```
-1.  UART init (GPIO12 TX, GPIO4 RX, 1 Mbaud)
-2.  Send cmd 0x34 via UART  ← software reset command
-3.  Wait 500 ms
-7.  GPIO23 HIGH  ← battery/power circuit enable
+1. GPIO23 HIGH (power stays on), GPIO22 HIGH
+2. UART1 init (GPIO12 TX, GPIO4 RX, 1 Mbaud), SPI2 init
+3. RESETN LOW 1 ms, then HIGH
+4. Wait 2 s
+5. Send 34 00 00 00 (boot gate)
+6. Send 69 01 00 00 (GET_VERSION) every 210 ms until the K210 answers (max 30 s)
+7. Wait 1.2 s, then the stock staging commands: [2C] 2D 70 38 06 17 6A 6C 74
+```
 
+---
 
-## IMU Details
+## Servos
+
+The four servos are driven with standard hobby-servo PWM through the ESP32's LEDC peripheral
+(`servo.c`, same mapping as the stock function `FUN_4025a4b8`).
+
+| Parameter | Value |
+|-----------|-------|
+| Frequency | 50 Hz (20 ms period) |
+| Resolution | 16-bit LEDC timer |
+| Pulse width | `500 µs + angle × 2000 µs / 180` |
+| 0° / 90° / 180° | 500 µs / 1500 µs / 2500 µs |
+| Released | duty 0 (no pulses) after `EMO_SERVO_IDLE_MS`, default 1.5 s |
+
+| Servo | GPIO | `.mot` byte |
+|-------|------|-------------|
+| Left legs  | 21 | 11 |
+| Right legs | 25 | 12 |
+| Left foot  | 5  | 13 |
+| Right foot | 26 | 14 |
+
+Each servo has a **PUYA PY32F002A** MCU (ARM Cortex-M0+) inside; 3 wires: VCC / GND / Signal.
+
+> An earlier version of this file described a custom RMT pulse protocol (6-byte packets,
+> 256/144/72 µs pulses). That is not what the firmware uses; the servos move with plain PWM.
+
+---
+
+## Battery
+
+| Parameter | Value |
+|-----------|-------|
+| Voltage input | GPIO 39 = ADC1_CH3, 12 dB attenuation (formerly called 11 dB), 12-bit |
+| Averaging | 64 samples, every 2 s, eFuse calibration when available |
+| Sense input | GPIO 36 (stock "GPIO 0x24"), plain input, no pull |
+| Battery voltage | `2 × mV + 50` when GPIO 36 is LOW, `2 × mV − 130` when HIGH |
+| Low battery | below 3299 mV |
+
+Below about 40 % charge, powering the ESP32 from USB can brown it out and make it boot loop.
+
+---
+
+## IMU (documented, not used by the firmware yet)
 
 | Parameter | Value |
 |-----------|-------|
 | SDA | **GPIO 0** |
 | SCL | **GPIO 19** |
 | I2C address | **0x28** (7-bit) |
-| Likely IC | BNO055 (default addr 0x28/0x29) or QMA6100P |
+| Likely IC | BNO055 (default address 0x28/0x29) or QMA6100P |
 
-Firmware strings: `IMU I2C ID = 0x%x`, task `i2c_sensor_process`, `i2c_sensor`.
+Stock firmware strings: `IMU I2C ID = 0x%x`, task `i2c_sensor_process`, `i2c_sensor`.
 
 ---
 
 ## Notes
 
-- **GPIO 23** controls a **battery/power management circuit** Also shared with I2S WS (audio mode 0); audio and power sequencing run in separate contexts.
-- **GPIO 25 / 26** are shared between Right Legs/Foot servos and I2S BCK (audio mode 0/1). Same multiplexing applies.
-
-
-
-
-
-#define EMO_K210_SPI_HOST_NAME   "SPI2/HSPI"
-#define EMO_K210_SPI_MODE        1
-#define EMO_K210_SPI_CLOCK_HZ    8000000
-#define EMO_K210_SPI_MOSI_GPIO   15
-#define EMO_K210_SPI_MISO_GPIO   2
-#define EMO_K210_SPI_SCLK_GPIO   14
-#define EMO_K210_SPI_CS_GPIO     13
+- **Strapping pins in use:** GPIO 0, 2, 5, 12 and 15 are ESP32 boot strapping pins. GPIO 12 is
+  the most sensitive one: if it is pulled HIGH at reset, the module picks 1.8 V flash and does not boot.
+  Keep this in mind before wiring anything else to these pins.
+- **No I2S on the ESP32.** Older notes said GPIO 23/25/26 were shared with I2S audio. This firmware
+  does not use I2S on the ESP32, so these pins only do power enable and servos.
